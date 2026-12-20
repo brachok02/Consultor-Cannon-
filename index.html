@@ -10,6 +10,9 @@
     .contenido-escaner { max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; }
     #lector { background:#192a34; position:relative; }
     #lector video { display:block; }
+    #lector .video-veloz { width:100%; height:auto; }
+    #lector .guia-veloz { position:absolute; inset:16% 3%; border:2px solid #fff; box-sizing:border-box; border-radius:10px; box-shadow:0 0 0 250px rgba(0,0,0,.33); pointer-events:none; }
+    #lector .guia-veloz.completa { display:none; }
     #estadoEscaner { min-height:2.5em; margin:8px 0; }
     .instruccion-escaner { margin:12px 0 8px; }
     #consultarNoEncontrado { width:100%; padding:12px; margin-top:8px; color:#46677d; background:#e9f1f6; }
@@ -52,6 +55,7 @@
         <button type="button" id="zoomMenos" onclick="cambiarZoom(-0.5)" disabled>－ Zoom</button>
         <button type="button" id="linterna" onclick="alternarLinterna()" disabled>🔦 Linterna</button>
         <button type="button" id="modoEscaneo" onclick="alternarModo()" disabled>Área completa</button>
+        <button type="button" id="motorEscaneo" onclick="alternarMotor()" disabled>Lector clásico</button>
       </div>
       <div id="lector" class="lector"></div>
       <button type="button" id="consultarNoEncontrado" onclick="consultarUltimoCodigo()" hidden>Consultar código leído</button>
@@ -59,6 +63,6 @@
   </div>
   <script src="productos.js?v=20261016"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-  <script src="script.js?v=20261220-scanner2"></script>
+  <script src="script.js?v=20261220-scanner3"></script>
 </body>
 </html>

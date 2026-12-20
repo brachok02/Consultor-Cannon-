@@ -32,6 +32,7 @@ function buscarProducto() {
 
 let sesion = null;
 let modoCompleto = false;
+let modoClasico = false;
 let ultimoCodigo = "";
 let reiniciando = false;
 const informar = texto => { el("estadoEscaner").textContent = texto; };
@@ -42,9 +43,11 @@ const instrucciones = () => modoCompleto
     : "Centra el código horizontalmente. Si se ve borroso, aléjalo un poco.";
 
 function controles(s) {
-    for (const id of ["zoomMas", "zoomMenos", "linterna", "modoEscaneo"]) el(id).disabled = true;
+    for (const id of ["zoomMas", "zoomMenos", "linterna", "modoEscaneo", "motorEscaneo"]) el(id).disabled = true;
     if (!esActiva(s)) return;
     el("modoEscaneo").disabled = false;
+    el("motorEscaneo").disabled = false;
+    el("motorEscaneo").textContent = modoClasico ? "Lector veloz" : "Lector clásico";
     const z = s.capacidades.zoom;
     if (z && Number.isFinite(z.min) && Number.isFinite(z.max) && z.max > z.min) {
         el("zoomMas").disabled = s.zoom >= z.max;
@@ -140,7 +143,177 @@ function regionLectura(ancho, alto) {
         height: Math.max(1, Math.floor(alto * 0.68))
     };
 }
+// Se carga de forma independiente: si la red o WebAssembly fallan,
+// permanece disponible el lector clásico de la versión anterior.
+const formatosRapidos = ["code_128","code_39","code_93","ean_13","ean_8","upc_a","upc_e","itf","codabar","qr_code"];
+let cargaMotor = null;
+function prepararMotorVeloz() {
+    if (cargaMotor) return cargaMotor;
+    cargaMotor = (async () => {
+        if (!window.WebAssembly) return null;
+        if (!window.BarcodeDetectionAPI?.BarcodeDetector) {
+            await new Promise((resolve, reject) => {
+                const tag = document.createElement("script");
+                tag.src = "https://fastly.jsdelivr.net/npm/barcode-detector@3.2.6/dist/iife/ponyfill.min.js";
+                tag.async = true;
+                tag.onload = resolve;
+                tag.onerror = () => reject(new Error("No se pudo cargar ZXing WASM"));
+                document.head.appendChild(tag);
+            });
+        }
+        const Motor = window.BarcodeDetectionAPI.BarcodeDetector;
+        const disponibles = await Motor.getSupportedFormats();
+        const formatos = formatosRapidos.filter(f => disponibles.includes(f));
+        if (!formatos.length) return null;
+        const detector = new Motor({formats:formatos});
+        // Precalentar el módulo con una imagen vacía, sin usar la cámara.
+        const blanco = document.createElement("canvas");
+        blanco.width = 64; blanco.height = 64;
+        const ctx = blanco.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0,0,64,64);
+        await detector.detect(blanco);
+        return detector;
+    })().catch(error => { console.info("Motor veloz no disponible",error); return null; });
+    return cargaMotor;
+}
+function limitarEspera(promise, ms) {
+    let timer;
+    return Promise.race([promise, new Promise(resolve => { timer = setTimeout(() => resolve(null),ms); })]).finally(() => clearTimeout(timer));
+}
+class LectorVeloz {
+    constructor(s, detector) {
+        this.s = s;
+        this.detector = detector;
+        this.isScanning = false;
+        this.stream = null;
+        this.video = null;
+        this.guia = null;
+        this.timer = null;
+        this.frame = 0;
+        this.errores = 0;
+        this.canvas = document.createElement("canvas");
+        this.ctx = this.canvas.getContext("2d", {willReadFrequently:true});
+        if (!this.ctx) throw new Error("Canvas no disponible");
+    }
+    getRunningTrackCapabilities() { return this.stream?.getVideoTracks()[0]?.getCapabilities?.() || {}; }
+    getRunningTrackSettings() { return this.stream?.getVideoTracks()[0]?.getSettings?.() || {}; }
+    applyVideoConstraints(c) { return this.stream.getVideoTracks()[0].applyConstraints(c); }
+    actualizarGuia() { if (this.guia) this.guia.classList.toggle("completa", modoCompleto); }
+    async start() {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("La cámara requiere HTTPS y permisos.");
+        this.stream = await navigator.mediaDevices.getUserMedia({
+            audio:false, video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}
+        });
+        if (!sigue(this.s)) { await this.stop(); return; }
+        this.video = document.createElement("video");
+        this.video.className = "video-veloz";
+        this.video.autoplay = true;
+        this.video.muted = true;
+        this.video.playsInline = true;
+        this.video.setAttribute("playsinline","");
+        this.guia = document.createElement("div");
+        this.guia.className = "guia-veloz";
+        this.actualizarGuia();
+        el("lector").replaceChildren(this.video,this.guia);
+        this.video.srcObject = this.stream;
+        await this.video.play();
+        if (!sigue(this.s)) { await this.stop(); return; }
+        this.isScanning = true;
+        this.programar(0);
+    }
+    programar(ms) {
+        if (this.isScanning && sigue(this.s)) this.timer = setTimeout(() => { void this.leer(); },ms);
+    }
+    async leer() {
+        if (!this.isScanning || !sigue(this.s)) return;
+        const v = this.video;
+        if (!v || v.readyState < 2 || !v.videoWidth || !v.videoHeight) { this.programar(60); return; }
+        const paso = this.frame++ % 4;
+        const w = v.videoWidth, h = v.videoHeight;
+        // Primero una banda estrecha: conserva píxeles por barra y reduce trabajo.
+        // Periódicamente ampliar el área y probar la imagen completa para
+        // códigos verticales/QR o etiquetas fuera del centro, sin reiniciar.
+        const rw = modoCompleto || paso === 3 ? 1 : .94;
+        const rh = modoCompleto || paso === 3 ? 1 : paso === 0 || paso === 2 ? .36 : .68;
+        const sw = Math.max(1,Math.round(w*rw)), sh = Math.max(1,Math.round(h*rh));
+        const sx = Math.floor((w-sw)/2), sy = Math.floor((h-sh)/2);
+        // Mantener resolución de origen hasta 1920 px en el lado largo;
+        // evita reducir la imagen al tamaño CSS del móvil.
+        const escala = Math.min(1,1920/Math.max(sw,sh));
+        const dw = Math.max(1,Math.round(sw*escala)), dh = Math.max(1,Math.round(sh*escala));
+        try {
+            if (this.canvas.width !== dw) this.canvas.width = dw;
+            if (this.canvas.height !== dh) this.canvas.height = dh;
+            this.ctx.drawImage(v,sx,sy,sw,sh,0,0,dw,dh);
+            const resultados = await this.detector.detect(this.canvas);
+            if (!this.isScanning || !sigue(this.s)) return;
+            this.errores = 0;
+            // Si hay varias etiquetas, primero elegir las que existen en catálogo.
+            const conocidos = resultados.filter(r => catalogoSku.has(normalizar(r.rawValue)));
+            const codigo = conocidos[0]?.rawValue || resultados[0]?.rawValue;
+            if (codigo) codigoLeido(this.s,codigo);
+        } catch (error) {
+            if (!this.isScanning || !sigue(this.s)) return;
+            if (++this.errores >= 3) { void usarRespaldo(this.s); return; }
+        }
+        // No se solapan frames ni se mantiene un intervalo fijo mientras decodifica.
+        this.programar(45);
+    }
+    async stop() {
+        this.isScanning = false;
+        clearTimeout(this.timer);
+        for (const track of this.stream?.getTracks() || []) track.stop();
+        if (this.video) { this.video.pause(); this.video.srcObject = null; }
+    }
+    clear() { el("lector").replaceChildren(); }
+}
+async function usarRespaldo(s) {
+    if (!sigue(s) || reiniciando) return;
+    reiniciando = true;
+    modoClasico = true;
+    try {
+        await cerrarEscaner();
+        if (!document.hidden) await abrirEscaner(true);
+    } finally { reiniciando = false; }
+}
+async function alternarMotor() {
+    const s = sesion;
+    if (!esActiva(s) || reiniciando) return;
+    reiniciando = true;
+    modoClasico = !modoClasico;
+    try {
+        await cerrarEscaner();
+        if (!document.hidden) await abrirEscaner(true);
+    } finally { reiniciando = false; }
+}
 async function iniciar(s) {
+    if (!modoClasico) {
+        const detector = await limitarEspera(prepararMotorVeloz(),3200);
+        if (!sigue(s)) return;
+        if (detector) {
+            s.motor = "veloz";
+            try {
+                s.lector = new LectorVeloz(s,detector);
+                await s.lector.start();
+                return;
+            } catch (error) {
+                try { await s.lector?.stop(); s.lector?.clear(); } catch (_) {}
+                if (!sigue(s)) return;
+                // Si el usuario negó permiso, no insistir.
+                if (error?.name === "NotAllowedError" || error?.name === "SecurityError") throw error;
+                console.info("Cámara en modo veloz no disponible",error);
+            }
+        }
+    }
+    if (!sigue(s)) return;
+    modoClasico = true;
+    s.motor = "clasico";
+    await iniciarClasico(s);
+}
+// Precalentar sin bloquear la búsqueda manual.
+void prepararMotorVeloz();
+
+async function iniciarClasico(s) {
     if (!window.Html5Qrcode || !window.Html5QrcodeSupportedFormats) {
         throw new Error("No se cargó el lector. Comprueba tu conexión a Internet.");
     }
@@ -184,7 +357,7 @@ async function abrirEscaner(mantenerModo = false) {
         await s.inicio;
         if (!sigue(s)) return;
         s.lista = true;
-        informar(instrucciones());
+        informar((s.motor === "veloz" ? "Lector veloz · " : "Lector clásico · ") + instrucciones());
         void prepararCamara(s);
         s.ayuda = setTimeout(() => {
             if (esActiva(s) && !ultimoCodigo) informar(modoCompleto
@@ -220,11 +393,17 @@ function cerrarEscaner() {
 }
 async function alternarModo() {
     if (!esActiva(sesion) || reiniciando) return;
-    reiniciando = true;
     modoCompleto = !modoCompleto;
+    if (sesion.motor === "veloz") {
+        sesion.lector.actualizarGuia();
+        el("modoEscaneo").textContent = modoCompleto ? "Modo rápido" : "Área completa";
+        informar(instrucciones());
+        return;
+    }
+    reiniciando = true;
     try {
         await cerrarEscaner();
-        await abrirEscaner(true);
+        if (!document.hidden) await abrirEscaner(true);
     } finally { reiniciando = false; }
 }
 el("sku").addEventListener("keydown", event => {
