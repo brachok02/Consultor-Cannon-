@@ -1,168 +1,64 @@
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
-    <meta charset="UTF-8">
-
-    <meta
-        name="viewport"
-        content="width=device-width, initial-scale=1.0"
-    >
-
-    <title>Consultor de Precios Cannon Home</title>
-
-    <link
-        rel="stylesheet"
-        href="style.css?v=20261016"
-    >
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Consultor de Precios Cannon Home</title>
+  <link rel="stylesheet" href="style.css?v=20261016">
+  <style>
+    .modal-escaner { overflow-y:auto; }
+    .contenido-escaner { max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; }
+    #lector { background:#192a34; position:relative; }
+    #lector video { display:block; }
+    #estadoEscaner { min-height:2.5em; margin:8px 0; }
+    .instruccion-escaner { margin:12px 0 8px; }
+    #consultarNoEncontrado { width:100%; padding:12px; margin-top:8px; color:#46677d; background:#e9f1f6; }
+    #consultarNoEncontrado[hidden] { display:none; }
+    @media(max-width:600px) {
+      .modal-escaner { padding:10px; }
+      .contenido-escaner { padding:14px; }
+      .controles-camara { gap:6px; margin:8px 0; }
+      .controles-camara button { padding:11px 9px; }
+    }
+  </style>
 </head>
-
 <body>
-
-    <div class="contenedor">
-
-        <div class="franja-superior">
-            Cannon Home ·
-        </div>
-
-        <div class="contenido">
-
-            <h1>
-                Consultor de Precios
-            </h1>
-
-            <p class="subtitulo">
-                Escanea o ingresa el SKU del producto
-            </p>
-
-            <div class="buscador">
-
-                <input
-                    type="text"
-                    id="sku"
-                    placeholder="Ingresa o escanea el SKU"
-                    autocomplete="off"
-                >
-
-                <button
-                    class="boton-buscar"
-                    onclick="buscarProducto()"
-                >
-                    🔍 Buscar
-                </button>
-
-            </div>
-
-            <button
-                class="boton-camara"
-                onclick="abrirEscaner()"
-            >
-                📷 Escanear con cámara
-            </button>
-
-            <p id="mensaje"></p>
-
-            <div id="resultado">
-
-                <div class="fila-resultado">
-
-                    <span class="etiqueta">
-                        Producto
-                    </span>
-
-                    <span id="producto">
-                        -
-                    </span>
-
-                </div>
-
-                <div class="fila-resultado">
-
-                    <span class="etiqueta">
-                        Precio base
-                    </span>
-
-                    <span id="precioBase">
-                        -
-                    </span>
-
-                </div>
-
-                <div class="fila-resultado">
-
-                    <span class="etiqueta">
-                        Descuento
-                    </span>
-
-                    <span id="descuento">
-                        -
-                    </span>
-
-                </div>
-
-                <div class="precio-final">
-
-                    <span class="etiqueta-final">
-                        Precio final
-                    </span>
-
-                    <span id="precioFinal">
-                        -
-                    </span>
-
-                </div>
-
-            </div>
-
-        </div>
-
+  <div class="contenedor">
+    <div class="franja-superior">Cannon Home ·</div>
+    <div class="contenido">
+      <h1>Consultor de Precios</h1>
+      <p class="subtitulo">Escanea o ingresa el SKU del producto</p>
+      <div class="buscador">
+        <input type="text" id="sku" placeholder="Ingresa o escanea el SKU" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button class="boton-buscar" onclick="buscarProducto()">🔍 Buscar</button>
+      </div>
+      <button class="boton-camara" onclick="abrirEscaner()">📷 Escanear con cámara</button>
+      <p id="mensaje"></p>
+      <div id="resultado">
+        <div class="fila-resultado"><span class="etiqueta">Producto</span><span id="producto">-</span></div>
+        <div class="fila-resultado"><span class="etiqueta">Precio base</span><span id="precioBase">-</span></div>
+        <div class="fila-resultado"><span class="etiqueta">Descuento</span><span id="descuento">-</span></div>
+        <div class="precio-final"><span class="etiqueta-final">Precio final</span><span id="precioFinal">-</span></div>
+      </div>
     </div>
-
-    <div
-        id="modalEscaner"
-        class="modal-escaner"
-    >
-
-        <div class="contenido-escaner">
-
-            <div class="cabecera-escaner">
-
-                <span>
-                    Escanear código
-                </span>
-
-                <button
-                    class="cerrar-escaner"
-                    onclick="cerrarEscaner()"
-                >
-                    ✕
-                </button>
-
-            </div>
-
-            <p class="instruccion-escaner">
-                Apunta la cámara al código de barras del producto.
-            </p>
-
-            <p id="estadoEscaner" role="status" aria-live="polite" style="color:#46677d;font-size:15px">Preparando cámara...</p>
-
-            <div class="controles-camara"><button type="button" id="zoomMas" onclick="cambiarZoom(0.5)" disabled>＋ Zoom</button><button type="button" id="zoomMenos" onclick="cambiarZoom(-0.5)" disabled>－ Zoom</button><button type="button" id="linterna" onclick="alternarLinterna()" disabled>🔦 Linterna</button></div>
-
-            <div
-                id="lector"
-                class="lector"
-            ></div>
-
-        </div>
-
+  </div>
+  <div id="modalEscaner" class="modal-escaner" role="dialog" aria-modal="true" aria-label="Escanear código">
+    <div class="contenido-escaner">
+      <div class="cabecera-escaner"><span>Escanear código</span><button class="cerrar-escaner" aria-label="Cerrar cámara" onclick="cerrarEscaner()">✕</button></div>
+      <p class="instruccion-escaner">Deja el código completo dentro del recuadro, con margen a ambos lados.</p>
+      <p id="estadoEscaner" role="status" aria-live="polite" style="color:#46677d;font-size:15px">Preparando cámara…</p>
+      <div class="controles-camara">
+        <button type="button" id="zoomMas" onclick="cambiarZoom(0.5)" disabled>＋ Zoom</button>
+        <button type="button" id="zoomMenos" onclick="cambiarZoom(-0.5)" disabled>－ Zoom</button>
+        <button type="button" id="linterna" onclick="alternarLinterna()" disabled>🔦 Linterna</button>
+        <button type="button" id="modoEscaneo" onclick="alternarModo()" disabled>Área completa</button>
+      </div>
+      <div id="lector" class="lector"></div>
+      <button type="button" id="consultarNoEncontrado" onclick="consultarUltimoCodigo()" hidden>Consultar código leído</button>
     </div>
-
-    <script src="productos.js?v=20261016"></script>
-
-    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-
-    <script src="script.js?v=20261016"></script>
-
+  </div>
+  <script src="productos.js?v=20261016"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="script.js?v=20261220-scanner2"></script>
 </body>
-
 </html>
